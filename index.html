@@ -13,7 +13,7 @@ canvas{display:block}
 </style>
 </head>
 <body>
-<div id="ui"><div id="turn">Turn: X</div><div id="status"></div><button id="restart">Restart</button><button id="mode">Mode: vs CPU (you are X)</button></div>
+<div id="ui"><div id="turn">Turn: X</div><div id="status"></div><div id="score"></div><button id="restart">Restart</button><button id="level">CPU: Medium</button><button id="mode">Mode: vs CPU (you are X)</button></div>
 <script type="importmap">
 {"imports":{"three":"https://unpkg.com/three@0.168.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.168.0/examples/jsm/"}}
 </script>
@@ -54,13 +54,13 @@ function mkO(){return new THREE.Mesh(new THREE.TorusGeometry(0.6,0.15,16,32),new
 
 let vsCpu=true,cpuTimer=null;
 let turn='X',winner=null,dragging=false,start=new THREE.Vector2();
-function place(x,y,z,p){const m=p==='X'?mkX():mkO();m.position.set(x*size,y*size,z*size);scene.add(m);marks.push(m);}
+function place(x,y,z,p){const m=p==='X'?mkX():mkO();m.position.set(x*size,y*size,z*size);m.userData.k=key(x,y,z);scene.add(m);marks.push(m);lastBox.position.copy(m.position);lastBox.visible=true;}
 function key(x,y,z){return `${x},${y},${z}`;}
 function check(){
   for(const l of lines){const v=l.map(p=>board[key(...p)]);if(v[0]&&v[0]===v[1]&&v[1]===v[2]){winner=v[0];hl(l);return true;}}
   if(Object.keys(board).length===27){winner='draw';}return false;}
-function hl(l){const pos=[];for(const p of l)pos.push(...p.map(v=>v*size));winLine.geometry.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));winLine.visible=true;}
-function reset(){clearTimeout(cpuTimer);board={};cells.forEach(c=>c.visible=true);marks.forEach(m=>scene.remove(m));marks.length=0;winner=null;winLine.visible=false;turn='X';ui();}
+function hl(l){const pos=[];for(const p of l)pos.push(...p.map(v=>v*size));winLine.geometry.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));winLine.visible=true;lastBox.visible=false;const ks=l.map(q=>key(...q));glow=marks.filter(m=>ks.includes(m.userData.k));glow.forEach(m=>m.traverse(o=>{if(o.material){o.material.emissive.set(0xffcc00);o.material.emissiveIntensity=1;}}));}
+function reset(){clearTimeout(cpuTimer);setHover(null);glow=[];lastBox.visible=false;board={};cells.forEach(c=>c.visible=true);marks.forEach(m=>scene.remove(m));marks.length=0;winner=null;winLine.visible=false;turn='X';ui();}
 function ui(){document.getElementById('turn').textContent=winner?winner==='draw'?'Draw!':`${winner} wins!`: vsCpu&&turn==='O'?'CPU thinking...':`Turn: ${turn}`;}
 document.getElementById('restart').onclick=reset;
 
@@ -73,16 +73,43 @@ el.addEventListener('pointerup',e=>{active=Math.max(0,active-1);if(dragging||act
 mouse.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);rc.setFromCamera(mouse,camera);
 const hit=rc.intersectObjects(cells).find(h=>!board[key(h.object.userData.x,h.object.userData.y,h.object.userData.z)]);if(!hit)return;
 const{x,y,z}=hit.object.userData;play(x,y,z);});
-function play(x,y,z){board[key(x,y,z)]=turn;cells.find(c=>c.userData.x===x&&c.userData.y===y&&c.userData.z===z).visible=false;place(x,y,z,turn);
-if(!check())turn=turn==='X'?'O':'X';ui();if(vsCpu&&!winner&&turn==='O')cpuTimer=setTimeout(cpuMove,500);}
+function play(x,y,z){setHover(null);board[key(x,y,z)]=turn;cells.find(c=>c.userData.x===x&&c.userData.y===y&&c.userData.z===z).visible=false;place(x,y,z,turn);
+if(!check())turn=turn==='X'?'O':'X';ui();if(winner){score[winner]++;showScore();}if(vsCpu&&!winner&&turn==='O')cpuTimer=setTimeout(cpuMove,500);}
 function findLine(p){for(const l of lines){const empty=l.filter(c=>!board[key(...c)]);if(empty.length===1&&l.filter(c=>board[key(...c)]===p).length===2)return empty[0];}}
 function bestCell(){let best,top=-1;for(const c of cells){const{x,y,z}=c.userData;const k=key(x,y,z);if(board[k])continue;let s=Math.random()*0.5;
 for(const l of lines){if(!l.some(q=>key(...q)===k))continue;const v=l.map(q=>board[key(...q)]);const o=v.filter(m=>m==='O').length,h=v.filter(m=>m==='X').length;if(!h)s+=1+o*3;if(!o)s+=h*2;}
 if(s>top){top=s;best=[x,y,z];}}return best;}
-function cpuMove(){if(!vsCpu||winner||turn!=='O')return;const move=findLine('O')||findLine('X')||(!board['0,0,0']&&[0,0,0])||bestCell();if(move)play(...move);}
-document.getElementById('mode').onclick=e=>{vsCpu=!vsCpu;e.target.textContent=vsCpu?'Mode: vs CPU (you are X)':'Mode: 2 Players';reset();};
+function cpuMove(){if(!vsCpu||winner||turn!=='O')return;const move=chooseMove();if(move)play(...move);}
+document.getElementById('mode').onclick=e=>{vsCpu=!vsCpu;e.target.textContent=vsCpu?'Mode: vs CPU (you are X)':'Mode: 2 Players';document.getElementById('level').hidden=!vsCpu;score={X:0,O:0,draw:0};showScore();reset();};
+let glow=[],score={X:0,O:0,draw:0},hover=null,level=1,nodes=0;
+const levels=['Easy','Medium','Hard'];
+const lastBox=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.7,1.7,1.7)),new THREE.LineBasicMaterial({color:0xffffff}));lastBox.visible=false;scene.add(lastBox);
+const hoverMat=new THREE.MeshBasicMaterial({color:0x66ff99,transparent:true,opacity:0.8});
+function showScore(){document.getElementById('score').textContent=(vsCpu?`You ${score.X} | CPU ${score.O}`:`X ${score.X} | O ${score.O}`)+` | Draws ${score.draw}`;}
+function setHover(c){if(hover){hover.material=cellMat;hover.scale.setScalar(1);}hover=c||null;if(hover){hover.material=hoverMat;hover.scale.setScalar(1.35);}}
+el.addEventListener('pointermove',e=>{if(e.pointerType==='touch'||e.buttons||winner||(vsCpu&&turn==='O'))return setHover(null);
+mouse.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);rc.setFromCamera(mouse,camera);const h=rc.intersectObjects(cells).find(i=>i.object.visible);setHover(h&&h.object);});
+el.addEventListener('pointerleave',()=>setHover(null));
+document.getElementById('level').onclick=e=>{level=(level+1)%3;e.target.textContent='CPU: '+levels[level];reset();};
+const pts=[];for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++)pts.push([x,y,z]);
+const idx=q=>(q[0]+1)*9+(q[1]+1)*3+q[2]+1;
+const L=lines.map(l=>l.map(idx)),through=pts.map((_,i)=>L.filter(l=>l.includes(i)));
+function evaluate(b,p){let s=0,mine=new Set();for(const l of L){let a=0,o=0,e=-1;for(const i of l){if(b[i]===p)a++;else if(b[i])o++;else e=i;}
+if(a&&o)continue;if(o===2)return -900;if(a===2){mine.add(e);s+=10;}else if(a)s+=1;else if(o)s-=1;}return mine.size>1?800+s:s;}
+function search(b,p,depth,alpha,beta){const q=p==='O'?'X':'O';const order=[];for(let i=0;i<27;i++)if(!b[i])order.push(i);if(!order.length)return 0;
+order.sort((i,j)=>through[j].length-through[i].length);
+for(const i of order){nodes++;b[i]=p;let v;if(through[i].some(l=>l.every(k=>b[k]===p)))v=1000+depth;else if(depth===1)v=evaluate(b,p);else v=-search(b,q,depth-1,-beta,-alpha);b[i]=undefined;
+if(v>alpha)alpha=v;if(alpha>=beta)break;}return alpha;}
+function hardMove(){const b=pts.map(c=>board[key(...c)]);let best,top=-Infinity;for(let i=0;i<27;i++){if(b[i])continue;b[i]='O';const v=-search(b,'X',3,-Infinity,Infinity)+through[i].length*0.1+Math.random()*0.05;b[i]=undefined;if(v>top){top=v;best=pts[i];}}return best;}
+function randomCell(){const open=pts.filter(c=>!board[key(...c)]);return open[Math.random()*open.length|0];}
+function chooseMove(){const win=findLine('O');if(win)return win;
+if(level===0)return (Math.random()<0.3&&findLine('X'))||randomCell();
+const block=findLine('X');if(block)return block;
+if(!board['0,0,0'])return [0,0,0];
+return level===2?hardMove():bestCell();}
+showScore();
 window.onresize=()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);};
-(function anim(){requestAnimationFrame(anim);controls.update();renderer.render(scene,camera);})();
+(function anim(){requestAnimationFrame(anim);controls.update();const s=1+0.18*Math.sin(Date.now()/150);glow.forEach(m=>m.scale.setScalar(s));renderer.render(scene,camera);})();
 ui();
 </script>
 </body>
