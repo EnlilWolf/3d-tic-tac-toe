@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Tic Tac Toe</title>
+<style>
+body{margin:0;overflow:hidden;background:#0b0b0b;font-family:sans-serif}
+#ui{position:absolute;top:10px;left:10px;right:10px;display:flex;flex-direction:column;align-items:center;gap:6px;color:#fff;pointer-events:none}
+#turn{pointer-events:auto;font-weight:bold;font-size:1.2rem}
+#status{font-size:1rem}
+button{pointer-events:auto;padding:8px 16px;font-size:1rem;cursor:pointer}
+canvas{display:block}
+</style>
+</head>
+<body>
+<div id="ui"><div id="turn">Turn: X</div><div id="status"></div><button id="restart">Restart</button></div>
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.168.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.168.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x111);
+const camera=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,0.1,100);
+camera.set(7,7,7);camera.position.set(7,7,7);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.target.set(0,0,0);
+scene.add(new THREE.DirectionalLight(0xffffff,1).position.set(5,10,7));
+scene.add(new THREE.AmbientLight(0xffffff,0.5));
+scene.add(new THREE.GridHelper(6,3,0x444,0x22));
+
+const cells=[],marks=[],board={};const size=2;
+const cellMat=new THREE.MeshBasicMaterial({color:0x333,wireframe:true,transparent:true,opacity:0.08});
+for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(1.6,1.6,1.6),cellMat);m.position.set(x*size,y*size,z*size);m.userData={x,y,z};
+  scene.add(m);cells.push(m);
+}
+
+const dirs=[[1,0,0],[0,1,0],[0,0,1],[1,1,0],[1,-1,0],[1,0,1],[1,0,-1],[0,1,1],[0,1,-1],[1,1,1],[1,1,-1],[1,-1,1],[1,-1,-1]];
+const lines=[];for(const d of dirs)for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++){
+  const px=x-d[0],py=y-d[1],pz=z-d[2];
+  if(px<-1||px>1||py<-1||py>1||pz<-1||pz>1){
+    const l=[[x,y,z],[x+d[0],y+d[1],z+d[2]],[x+2*d[0],y+2*d[1],z+2*d[2]]];
+    if(l.every(p=>p.every(v=>v>=-1&&v<=1)))lines.push(l);
+  }
+}
+const winLine=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffff00}));winLine.visible=false;scene.add(winLine);
+
+function mkX(){const g=new THREE.Group(),box=new THREE.BoxGeometry(1.4,0.2,0.2),mat=new THREE.MeshStandardMaterial({color:0x00d2ff});
+  const a=new THREE.Mesh(box,mat);a.rotation.y=Math.PI/4;const b=new THREE.Mesh(box,mat);b.rotation.y=-Math.PI/4;g.add(a,b);return g;}
+function mkO(){return new THREE.Mesh(new THREE.TorusGeometry(0.6,0.15,16,32),new THREE.MeshStandardMaterial({color:0xff4444}));}
+
+let turn='X',winner=null,dragging=false,start=new THREE.Vector2();
+function place(x,y,z,p){const m=p==='X'?mkX():mkO();m.position.set(x*size,y*size,z*size);scene.add(m);marks.push(m);}
+function key(x,y,z){return `${x},${y},${z}`;}
+function check(){
+  for(const l of lines){const v=l.map(p=>board[key(...p)]);if(v[0]&&v[0]===v[1]&&v[1]===v[2]){winner=v[0];hl(l);return true;}}
+  if(Object.keys(board).length===27){winner='draw';}return false;}
+function hl(l){const pos=[];for(const p of l)pos.push(...p.map(v=>v*size));winLine.geometry.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));winLine.visible=true;}
+function reset(){board={};marks.forEach(m=>scene.remove(m));marks.length=0;winner=null;winLine.visible=false;turn='X';ui();}
+function ui(){document.getElementById('turn').textContent=winner?winner==='draw'?'Draw!':`${winner} wins!`: `Turn: ${turn}`;}
+document.getElementById('restart').onclick=reset;
+
+const rc=new THREE.Raycaster(),mouse=new THREE.Vector2();
+const down=(e)=>{dragging=false;start.set(e.clientX,e.clientY);};
+const move=(e)=>{if(Math.abs(e.clientX-start.x)>5||Math.abs(e.clientY-start.y)>5)dragging=true;};
+const up=(e)=>{if(dragging)return;mouse.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);rc.setFromCamera(mouse,camera);const hit=rc.intersectObjects(cells)[0];if(!hit)return;const{c:{x,y,z}}=hit.object.userData;const k=key(x,y,z);if(board[k]||winner)return;board[k]=turn;place(x,y,z,turn);if(check()){ui();return;}turn=turn==='X'?'O':'X';ui();};
+renderer.domElement.addEventListener('mousedown',down);renderer.domElement.addEventListener('mousemove',move);renderer.domElement.addEventListener('mouseup',up);
+
+let ts=null;
+renderer.domElement.addEventListener('touchstart',e=>{ts={x:e.touches[0].clientX,y:e.touches[0].clientY};dragging=false;},{passive:false});
+renderer.domElement.addEventListener('touchmove',e=>{if(Math.abs(e.touches[0].clientX-ts.x)>10||Math.abs(e.touches[0].clientY-ts.y)>10)dragging=true;},{passive:false});
+renderer.domElement.addEventListener('touchend',e=>{if(dragging||!ts)return;mouse.set(ts.x/innerWidth*2-1,-ts.y/innerHeight*2+1);rc.setFromCamera(mouse,camera);const hit=rc.intersectObjects(cells)[0];ts=null;if(!hit)return;const{c:{x,y,z}}=hit.object.userData;const k=key(x,y,z);if(board[k]||winner)return;board[k]=turn;place(x,y,z,turn);if(check()){ui();return;}turn=turn==='X'?'O':'X';ui();});
+
+window.onresize=()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);};
+(function anim(){requestAnimationFrame(anim);controls.update();renderer.render(scene,camera);})();
+ui();
+</script>
+</body>
+</html>

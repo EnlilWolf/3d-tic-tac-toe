@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Tic Tac Toe</title>
+<style>
+body{margin:0;overflow:hidden;background:#0b0b0b;font-family:sans-serif}
+#ui{position:absolute;top:10px;left:10px;right:10px;display:flex;flex-direction:column;align-items:center;gap:6px;color:#fff;pointer-events:none}
+#turn{pointer-events:auto;font-weight:bold;font-size:1.2rem}
+#status{font-size:1rem}
+button{pointer-events:auto;padding:8px 16px;font-size:1rem;cursor:pointer}
+canvas{display:block}
+</style>
+</head>
+<body>
+<div id="ui"><div id="turn">Turn: X</div><div id="status"></div><button id="restart">Restart</button><button id="mode">Mode: vs CPU (you are X)</button></div>
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.168.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.168.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x111);
+const camera=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,0.1,100);
+camera.position.set(7,7,9);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.target.set(0,0,0);
+const sun=new THREE.DirectionalLight(0xffffff,1.8);sun.position.set(5,10,7);scene.add(sun);
+scene.add(new THREE.AmbientLight(0xffffff,1));
+const grid=new THREE.GridHelper(6,3,0x555555,0x333333);grid.position.y=-3;scene.add(grid);
+
+const cells=[],marks=[];let board={};const size=2;
+const cellMat=new THREE.MeshBasicMaterial({color:0x8899aa,transparent:true,opacity:0.35});
+for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++){
+  const m=new THREE.Mesh(new THREE.SphereGeometry(0.35,20,14),cellMat);m.position.set(x*size,y*size,z*size);m.userData={x,y,z};
+  scene.add(m);cells.push(m);
+}
+
+const dirs=[[1,0,0],[0,1,0],[0,0,1],[1,1,0],[1,-1,0],[1,0,1],[1,0,-1],[0,1,1],[0,1,-1],[1,1,1],[1,1,-1],[1,-1,1],[1,-1,-1]];
+const lines=[];for(const d of dirs)for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++){
+  const px=x-d[0],py=y-d[1],pz=z-d[2];
+  if(px<-1||px>1||py<-1||py>1||pz<-1||pz>1){
+    const l=[[x,y,z],[x+d[0],y+d[1],z+d[2]],[x+2*d[0],y+2*d[1],z+2*d[2]]];
+    if(l.every(p=>p.every(v=>v>=-1&&v<=1)))lines.push(l);
+  }
+}
+const winLine=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffff00}));winLine.visible=false;scene.add(winLine);
+
+function mkX(){const g=new THREE.Group(),box=new THREE.BoxGeometry(1.4,0.2,0.2),mat=new THREE.MeshStandardMaterial({color:0x00d2ff});
+  const a=new THREE.Mesh(box,mat);a.rotation.z=Math.PI/4;const b=new THREE.Mesh(box,mat);b.rotation.z=-Math.PI/4;g.add(a,b);return g;}
+function mkO(){return new THREE.Mesh(new THREE.TorusGeometry(0.6,0.15,16,32),new THREE.MeshStandardMaterial({color:0xff4444}));}
+
+let vsCpu=true,cpuTimer=null;
+let turn='X',winner=null,dragging=false,start=new THREE.Vector2();
+function place(x,y,z,p){const m=p==='X'?mkX():mkO();m.position.set(x*size,y*size,z*size);scene.add(m);marks.push(m);}
+function key(x,y,z){return `${x},${y},${z}`;}
+function check(){
+  for(const l of lines){const v=l.map(p=>board[key(...p)]);if(v[0]&&v[0]===v[1]&&v[1]===v[2]){winner=v[0];hl(l);return true;}}
+  if(Object.keys(board).length===27){winner='draw';}return false;}
+function hl(l){const pos=[];for(const p of l)pos.push(...p.map(v=>v*size));winLine.geometry.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));winLine.visible=true;}
+function reset(){clearTimeout(cpuTimer);board={};cells.forEach(c=>c.visible=true);marks.forEach(m=>scene.remove(m));marks.length=0;winner=null;winLine.visible=false;turn='X';ui();}
+function ui(){document.getElementById('turn').textContent=winner?winner==='draw'?'Draw!':`${winner} wins!`: vsCpu&&turn==='O'?'CPU thinking...':`Turn: ${turn}`;}
+document.getElementById('restart').onclick=reset;
+
+const rc=new THREE.Raycaster(),mouse=new THREE.Vector2();
+const el=renderer.domElement;let active=0;
+el.addEventListener('pointerdown',e=>{active++;dragging=active>1;start.set(e.clientX,e.clientY);});
+el.addEventListener('pointermove',e=>{if(active&&Math.hypot(e.clientX-start.x,e.clientY-start.y)>8)dragging=true;});
+el.addEventListener('pointercancel',()=>{active=0;});
+el.addEventListener('pointerup',e=>{active=Math.max(0,active-1);if(dragging||active||winner||e.button>0||(vsCpu&&turn==='O'))return;
+mouse.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);rc.setFromCamera(mouse,camera);
+const hit=rc.intersectObjects(cells).find(h=>!board[key(h.object.userData.x,h.object.userData.y,h.object.userData.z)]);if(!hit)return;
+const{x,y,z}=hit.object.userData;play(x,y,z);});
+function play(x,y,z){board[key(x,y,z)]=turn;cells.find(c=>c.userData.x===x&&c.userData.y===y&&c.userData.z===z).visible=false;place(x,y,z,turn);
+if(!check())turn=turn==='X'?'O':'X';ui();if(vsCpu&&!winner&&turn==='O')cpuTimer=setTimeout(cpuMove,500);}
+function findLine(p){for(const l of lines){const empty=l.filter(c=>!board[key(...c)]);if(empty.length===1&&l.filter(c=>board[key(...c)]===p).length===2)return empty[0];}}
+function bestCell(){let best,top=-1;for(const c of cells){const{x,y,z}=c.userData;const k=key(x,y,z);if(board[k])continue;let s=Math.random()*0.5;
+for(const l of lines){if(!l.some(q=>key(...q)===k))continue;const v=l.map(q=>board[key(...q)]);const o=v.filter(m=>m==='O').length,h=v.filter(m=>m==='X').length;if(!h)s+=1+o*3;if(!o)s+=h*2;}
+if(s>top){top=s;best=[x,y,z];}}return best;}
+function cpuMove(){if(!vsCpu||winner||turn!=='O')return;const move=findLine('O')||findLine('X')||(!board['0,0,0']&&[0,0,0])||bestCell();if(move)play(...move);}
+document.getElementById('mode').onclick=e=>{vsCpu=!vsCpu;e.target.textContent=vsCpu?'Mode: vs CPU (you are X)':'Mode: 2 Players';reset();};
+window.onresize=()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);};
+(function anim(){requestAnimationFrame(anim);controls.update();renderer.render(scene,camera);})();
+ui();
+</script>
+</body>
+</html>
